@@ -15,9 +15,17 @@ from __future__ import annotations
 
 import hashlib
 import math
+import os
 import struct
 from dataclasses import dataclass
 from typing import Any, Dict, List, Sequence, Tuple, Union
+
+from .cd_q88_native import (
+    get_native_pathion_backend,
+    has_native_pathion_q88,
+    native_cd_mult_q88_batch_lanes,
+    native_cd_mult_q88_lanes,
+)
 
 L1_CACHE_LINE_BYTES = 64
 LUT_32D_BYTES = 128
@@ -224,7 +232,17 @@ def cd_mult_q88(
     """
     32D Cayley-Dickson Hamilton/Pathion product in Q8.8 fixed-point using XOR entanglement.
     Uses only 32 lanes (64 bytes) instead of a 32x32 dense matrix (4,096 bytes in FP32).
+    When `TRIAD_CORE_LIB` (or a native backend override) is configured and `lut` is the
+    canonical `GLOBAL_S32_LUT`, dispatches to the native C-ABI `triad_pathion_q88_mul`
+    kernel with seamless pure-Python fallback.
     """
+    if lut is GLOBAL_S32_LUT and (
+        os.environ.get("TRIAD_CORE_LIB") or get_native_pathion_backend() is not None
+    ):
+        native_lanes = native_cd_mult_q88_lanes(x.lanes, y.lanes)
+        if native_lanes is not None:
+            return PathionQ88(native_lanes)
+
     xl = x.lanes
     yl = y.lanes
     # Sparse active-lane short-circuit makes basis/assessor multiplications ultra-fast
@@ -242,6 +260,31 @@ def cd_mult_q88(
             acc[i ^ j] += row_i[j] * xi * yl[j]
 
     return PathionQ88(tuple(_trunc_div_256(v) for v in acc))
+
+
+def cd_mult_q88_batch(
+    xs: Sequence[PathionQ88],
+    ys: Sequence[PathionQ88],
+    lut: S32BitPackedLUT = GLOBAL_S32_LUT,
+) -> List[PathionQ88]:
+    """
+    Batched 32D Pathion Q8.8 multiplication.
+    Dispatches to native C-ABI `triad_pathion_q88_batch_mul` when `TRIAD_CORE_LIB`
+    (or a native backend override) is active, with seamless pure-Python fallback.
+    """
+    if len(xs) != len(ys):
+        raise ValueError(f"Batch length mismatch: {len(xs)} != {len(ys)}")
+    if not xs:
+        return []
+    if lut is GLOBAL_S32_LUT and (
+        os.environ.get("TRIAD_CORE_LIB") or get_native_pathion_backend() is not None
+    ):
+        native_batch = native_cd_mult_q88_batch_lanes(
+            [x.lanes for x in xs], [y.lanes for y in ys]
+        )
+        if native_batch is not None:
+            return [PathionQ88(lanes) for lanes in native_batch]
+    return [cd_mult_q88(x, y, lut=lut) for x, y in zip(xs, ys)]
 
 
 def associator_q88(a: PathionQ88, b: PathionQ88, c: PathionQ88) -> PathionQ88:

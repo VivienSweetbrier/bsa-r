@@ -12,4 +12,6 @@ Thumbs.db
 muse_pc_harness/companion_state.json
 muse_pc_harness/captures/
 muse_pc_harness/.muse_trash/
+lean/.lake/
+
 

@@ -28,15 +28,27 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-_WORKSPACE_ROOT = Path(__file__).resolve().parent.parent
+_HERE = Path(__file__).resolve().parent
+_WORKSPACE_ROOT = _HERE.parent
 _OBB_DIR = _WORKSPACE_ROOT / "one-big-backend"
-if str(_OBB_DIR) not in sys.path:
-    sys.path.insert(0, str(_OBB_DIR))
+for _p in (str(_HERE), str(_WORKSPACE_ROOT), str(_OBB_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
-from obb_primitives import ObbLibraryLedger, ObbUndoEngine, canonical_sha256  # noqa: E402
+try:
+    from obb_primitives import ObbLibraryLedger, ObbUndoEngine, canonical_sha256  # noqa: E402
+except ImportError:
+    from navier_stokes._compat import (  # noqa: E402
+        ObbLibraryLedger,
+        ObbUndoEngine,
+        canonical_sha256,
+    )
 
-from navier_stokes_snipe.ai_verbs import SpreadsheetRow11D  # noqa: E402
-from navier_stokes_snipe.interval_kernel import Interval  # noqa: E402
+try:
+    from navier_stokes_snipe.ai_verbs import SpreadsheetRow11D  # noqa: E402
+    from navier_stokes_snipe.interval_kernel import Interval  # noqa: E402
+except ImportError:
+    from navier_stokes._compat import Interval, SpreadsheetRow11D  # noqa: E402
 
 WaveVector3D = Tuple[int, int, int]
 

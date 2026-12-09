@@ -74,16 +74,18 @@ except ImportError:
 
 try:
     from navier_stokes_snipe.interval_kernel import Interval  # noqa: E402
+except ImportError:
+    from navier_stokes._compat import Interval  # noqa: E402
+try:
     from navier_stokes_snipe.step4_uv_gevrey_round3 import (  # noqa: E402
         _helical_basis_3d,
         certify_lattice_agmon_wiener_constant,
     )
-except ImportError as _exc:
-    raise ImportError(
-        "Optional external sibling package `navier_stokes_snipe` (and `numpy`, `sympy`, `z3-solver`) "
-        "is required to execute the full Round-6 PDE interval suite. Core `bsar` has zero dependencies; "
-        "see `navier_stokes/ROUND6_COLLABORATOR_SPEC.md` for standalone Lean 4 and R checks."
-    ) from _exc
+except ImportError:
+    from navier_stokes.step4_uv_gevrey_round3 import (  # noqa: E402
+        _helical_basis_3d,
+        certify_lattice_agmon_wiener_constant,
+    )
 
 
 # ==============================================================================
