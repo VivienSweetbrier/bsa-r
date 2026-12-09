@@ -9,4 +9,7 @@ dist_test_tmp/
 .DS_Store
 Thumbs.db
 *.bak
+muse_pc_harness/companion_state.json
+muse_pc_harness/captures/
+muse_pc_harness/.muse_trash/
 

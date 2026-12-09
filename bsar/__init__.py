@@ -74,6 +74,7 @@ from .hypercube import (
     LuaDynamicRecord,
     RPipe,
     canonical_sha256,
+    hilbert_d_to_nd,
     hilbert_nd_to_d,
 )
 from .math_algebras import (
@@ -195,9 +196,36 @@ from .engine_scene import (
     compile_brutal_sock_dogfood,
     compile_seeds_descent_dogfood,
 )
+from .mwl_scene import (
+    MWLExtResource,
+    MWLScene,
+    MWLSecondaryEntranceNode,
+    MWLSpriteNode,
+    MWLSubSceneInstance,
+    audit_mwl_directory_bijection,
+    read_mwt_sprite_names,
+    read_rom_sprite_size_table,
+)
+from .lm_cli_bridge import (
+    LM_IPC_MESSAGE_ID,
+    LunarMagicCLIBridge,
+    provision_lm371_workspace,
+)
+from .ix_lino import (
+    IxLinoBuilder,
+    IxLinoError,
+    IxLinoModule,
+    IxLinoSafetyError,
+    IxLinoTypeError,
+    LinoDirectors,
+    LinoTypeState,
+    LinoWorkspaceSlot,
+    build_q88_boxkite_zd_gate_lino,
+    build_sophy_entity_tick_lino,
+)
 
-__version__ = "0.5.0"
-BANNER = "🅱💲🅰-R: Hypercubic Compiler, Algebraic Workbench & SNES Engine v0.5.0"
+__version__ = "0.5.1"
+BANNER = "🅱💲🅰-R: Hypercubic Compiler, Algebraic Workbench & SNES Godot-MWL Engine v0.5.1"
 
 __all__ = [
     "BANNER",
@@ -219,6 +247,7 @@ __all__ = [
     "LuaDynamicRecord",
     "RPipe",
     "canonical_sha256",
+    "hilbert_d_to_nd",
     "hilbert_nd_to_d",
     "pin_host_hardware",
     "pack_asar_rats_block",
@@ -365,4 +394,27 @@ __all__ = [
     "StateTransition",
     "compile_brutal_sock_dogfood",
     "compile_seeds_descent_dogfood",
+    # v0.5.1 Godot 4 PackedScene (.tscn) <-> Lunar Magic .mwl Lossless Bijection & LM 3.71 CLI/IPC Bridge
+    "MWLExtResource",
+    "MWLScene",
+    "MWLSecondaryEntranceNode",
+    "MWLSpriteNode",
+    "MWLSubSceneInstance",
+    "audit_mwl_directory_bijection",
+    "read_mwt_sprite_names",
+    "read_rom_sprite_size_table",
+    "LM_IPC_MESSAGE_ID",
+    "LunarMagicCLIBridge",
+    "provision_lm371_workspace",
+    # IxLino: Typed Portable L.in.oleum Assembly Layer for SophyC + bsar
+    "IxLinoBuilder",
+    "IxLinoError",
+    "IxLinoModule",
+    "IxLinoSafetyError",
+    "IxLinoTypeError",
+    "LinoDirectors",
+    "LinoTypeState",
+    "LinoWorkspaceSlot",
+    "build_q88_boxkite_zd_gate_lino",
+    "build_sophy_entity_tick_lino",
 ]

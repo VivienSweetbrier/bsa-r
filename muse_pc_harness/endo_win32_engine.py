@@ -30,13 +30,23 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-HARNESS_ROOT = Path(r"c:\Users\Vivian\Desktop\DreamLLM\muse_pc_harness")
+HARNESS_ROOT = Path(
+    os.environ.get("MUSE_PC_ROOT") or Path(__file__).resolve().parent
+).resolve()
 CAPTURES_DIR = HARNESS_ROOT / "captures"
 TRASH_DIR = HARNESS_ROOT / ".muse_trash"
 STATE_FILE = HARNESS_ROOT / "companion_state.json"
 
 CAPTURES_DIR.mkdir(parents=True, exist_ok=True)
 TRASH_DIR.mkdir(parents=True, exist_ok=True)
+
+# Optional explicit filesystem allowlist (pathsep-delimited roots via MUSE_ALLOWED_ROOTS).
+# When configured, files.* operations are strictly confined via Path.is_relative_to().
+def get_allowed_roots() -> Tuple[Path, ...]:
+    raw = os.environ.get("MUSE_ALLOWED_ROOTS", "").strip()
+    if not raw:
+        return ()
+    return tuple(Path(p).expanduser().resolve() for p in raw.split(os.pathsep) if p.strip())
 
 # Hard credential & secret path deny-list (Muse 8.0 + Sweetbrier Node 0/Node 2 invariant)
 PROTECTED_PATH_FRAGMENTS = (
@@ -54,8 +64,14 @@ PROTECTED_PATH_FRAGMENTS = (
     ".muse_trash",
 )
 
-user32 = ctypes.windll.user32
-kernel32 = ctypes.windll.kernel32
+if platform.system() == "Windows":
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+else:
+    user32 = None
+    kernel32 = None
+    WNDENUMPROC = None
 
 
 class RECT(ctypes.Structure):
@@ -67,14 +83,13 @@ class RECT(ctypes.Structure):
     ]
 
 
-WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
-
-
 def _attach_interactive_desktop() -> Optional[int]:
     """
     Ensures the current process/thread is attached to WinSta0\\Default so that even
     background subagent shells can enumerate interactive windows and capture the desktop.
     """
+    if user32 is None:
+        return None
     try:
         MAXIMUM_ALLOWED = 0x02000000
         hwinsta = user32.OpenWindowStationW("WinSta0", False, MAXIMUM_ALLOWED)
@@ -105,12 +120,17 @@ def _is_protected_path(path: Path) -> bool:
     return False
 
 
-def _expand_path(raw_path: str) -> Path:
+def _expand_path(raw_path: str, allowed_roots: Optional[Tuple[Path, ...]] = None) -> Path:
     expanded = os.path.expanduser(os.path.expandvars(raw_path))
     p = Path(expanded).resolve()
     if _is_protected_path(p):
         raise PermissionError(
             f"[Sweetbrier Node 0/2 & Muse Guard] Refused access to protected/credential path: {p}"
+        )
+    roots = get_allowed_roots() if allowed_roots is None else allowed_roots
+    if roots and not any(p.is_relative_to(root.resolve()) for root in roots):
+        raise PermissionError(
+            f"[Sweetbrier Node 2 Allowlist] Refused path outside configured MUSE_ALLOWED_ROOTS: {p}"
         )
     return p
 

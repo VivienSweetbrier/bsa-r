@@ -110,6 +110,22 @@ class S32BitPackedLUT:
 GLOBAL_S32_LUT = S32BitPackedLUT()
 
 
+def _div_round_half_to_even_int(num: int, den: int) -> int:
+    """
+    Pure-integer sign-symmetric round-half-to-even division (`round(num / den)` without IEEE-754 float).
+    """
+    if den <= 0:
+        raise ValueError(f"Denominator must be > 0, got {den}")
+    if num == 0:
+        return 0
+    sign = -1 if num < 0 else 1
+    q, r = divmod(abs(num), den)
+    twice_r = r << 1
+    if twice_r > den or (twice_r == den and (q & 1) == 1):
+        q += 1
+    return sign * q
+
+
 def _trunc_div_256(acc: int) -> int:
     """Symmetric Q16.16 -> Q8.8 shift with zero bias around 0 (preserves exact 0 == 0)."""
     if acc == 0:
@@ -177,14 +193,15 @@ class PathionQ88:
 
     def normalize_linf_q88(self, target_peak: int = Q88_ONE) -> "PathionQ88":
         """
-        Deterministic integer peak-normalization so deep non-associative AST folds
-        never overflow int16 or underflow to 0 while keeping exact zero at 0.
+        Deterministic pure-integer peak-normalization so deep non-associative AST folds
+        never overflow int16 or underflow to 0 while keeping exact zero at 0 (zero IEEE-754 float).
         """
         peak = max(abs(v) for v in self.lanes)
         if peak == 0:
             return self
+        t_peak = int(target_peak)
         return PathionQ88(
-            tuple(int(round(v * target_peak / float(peak))) for v in self.lanes)
+            tuple(_div_round_half_to_even_int(v * t_peak, peak) for v in self.lanes)
         )
 
     def __add__(self, other: "PathionQ88") -> "PathionQ88":
@@ -306,13 +323,19 @@ GLOBAL_BOX_KITES_16D = enumerate_sedenion_box_kites(GLOBAL_S32_LUT)
 
 class PorchZeroDivisorGate:
     """
-    Sweetbrier Pre-API Expense & Noise Firewall ("The Porch"):
-    1. Maps prompt bloat / boilerplate / RLHF-panic onto a zero-divisor partner blade u = e_i + e_j
-       while mapping sovereign task signal onto orthogonal safe lanes (e_0..e_7 scalar/octonion core).
-    2. Multiplying by the Box-Kite zero-divisor partner G_porch = e_k +/- e_l annihilates the bloat
-       subspace to literal 0x00 across all 64 bytes (`G_porch * v_bloat == 0`) in microseconds
-       with ZERO LLM judge tokens, while preserving 100% of sovereign signal energy!
-    3. Stores a Node 2 reversible `+eps * e_0` clutch snapshot for lossless rollback.
+    Algebraic Zero-Divisor Annihilation Demonstration ("The Porch"):
+    1. Demonstrates deterministic Cayley-Dickson zero-divisor annihilation in `64-byte Q8.8`
+       integer arithmetic by embedding an analyst-supplied scalar signal on `e_0` and a synthetic
+       bloat/nuisance amplitude on a known zero-divisor partner blade `u = e_k +/- e_l`.
+    2. Multiplying from the left by the paired Box-Kite zero divisor `G_porch = e_i +/- e_j`
+       annihilates the paired subspace to literal `0x00` across all 64 bytes
+       (`G_porch * v_bloat == 0`) with zero floating-point drift, while leaving the `e_0` scalar
+       component linearly invariant.
+    3. Scope boundary (Node 1): This class verifies an exact algebraic zero-divisor projection
+       identity; it is NOT by itself a trained natural-language prompt-injection classifier or a
+       drop-in replacement for an evaluated security/safety model without an independent NL encoder
+       and adversarial corpus benchmark.
+    4. Stores a Node 2 reversible 64-byte pre-filter snapshot for lossless rollback.
     """
 
     def __init__(self, box_kite_index: int = 0) -> None:

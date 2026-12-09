@@ -68,20 +68,123 @@ def _hilbert_2d_xy_to_d(n: int, x: int, y: int) -> int:
     return d
 
 
-def hilbert_nd_to_d(coords: Sequence[int], grid_n: int = 65536) -> int:
+def hilbert_nd_to_d(
+    coords: Sequence[int],
+    grid_n: int = 65536,
+    *,
+    bits: Optional[int] = None,
+) -> int:
     """
-    Fold an N-dimensional integer coordinate tuple onto a deterministic Hilbert curve key
-    by pairwise Hilbert composition (preserving locality across arbitrary hypercube rank >= 1).
+    Bijective N-dimensional Hilbert space-filling curve index (Skilling 2004).
+    Maps every integer lattice point in `[0, 2^b)^D` (`2^b >= grid_n`, or explicit `bits=b`)
+    injectively onto `[0, 2^(D*b))` while preserving unit-step Manhattan locality between
+    consecutive Hilbert keys `d` and `d + 1`.
     """
     if not coords:
         return 0
-    if len(coords) == 1:
-        return max(0, int(coords[0]))
-    cur = max(0, min(grid_n - 1, int(coords[0])))
-    for raw_c in coords[1:]:
-        nxt = max(0, min(grid_n - 1, int(raw_c)))
-        cur = _hilbert_2d_xy_to_d(grid_n, cur % grid_n, nxt)
-    return cur
+    n = len(coords)
+    if bits is not None:
+        if bits < 1:
+            raise ValueError(f"bits must be >= 1, got {bits}")
+        b_width = int(bits)
+    else:
+        if grid_n < 1:
+            raise ValueError(f"grid_n must be >= 1, got {grid_n}")
+        b_width = max(1, (int(grid_n) - 1).bit_length())
+    mask_max = (1 << b_width) - 1
+    x = [max(0, min(mask_max, int(c))) for c in coords]
+    if n == 1:
+        return x[0]
+
+    # Skilling (2004) AxestoTranspose: inverse Gray-rotated Hilbert axes
+    m = 1 << (b_width - 1)
+    q = m
+    while q > 1:
+        p = q - 1
+        for i in range(n):
+            if x[i] & q:
+                x[0] ^= p  # invert
+            else:
+                t = (x[0] ^ x[i]) & p
+                x[0] ^= t
+                x[i] ^= t  # exchange
+        q >>= 1
+
+    # Gray encode
+    for i in range(1, n):
+        x[i] ^= x[i - 1]
+    t = 0
+    q = m
+    while q > 1:
+        if x[n - 1] & q:
+            t ^= q - 1
+        q >>= 1
+    for i in range(n):
+        x[i] ^= t
+
+    # Interleave transpose bits into scalar Hilbert index d in [0, 2^(n*b_width))
+    d = 0
+    for b in range(b_width - 1, -1, -1):
+        for i in range(n):
+            d = (d << 1) | ((x[i] >> b) & 1)
+    return d
+
+
+def hilbert_d_to_nd(
+    d: int,
+    dims: int,
+    grid_n: int = 65536,
+    *,
+    bits: Optional[int] = None,
+) -> Tuple[int, ...]:
+    """
+    Exact inverse of `hilbert_nd_to_d` (Skilling 2004 TransposetoAxes).
+    Satisfies `hilbert_d_to_nd(hilbert_nd_to_d(p, grid_n), len(p), grid_n) == tuple(p)`
+    for every lattice point `p` in `[0, 2^b)^dims`.
+    """
+    if dims < 1:
+        raise ValueError(f"dims must be >= 1, got {dims}")
+    if d < 0:
+        raise ValueError(f"Hilbert index d must be >= 0, got {d}")
+    if bits is not None:
+        if bits < 1:
+            raise ValueError(f"bits must be >= 1, got {bits}")
+        b_width = int(bits)
+    else:
+        if grid_n < 1:
+            raise ValueError(f"grid_n must be >= 1, got {grid_n}")
+        b_width = max(1, (int(grid_n) - 1).bit_length())
+    if dims == 1:
+        return (int(d),)
+
+    # De-interleave scalar index d back into transpose coordinates
+    x = [0] * dims
+    val = int(d)
+    for b in range(b_width):
+        for i in range(dims - 1, -1, -1):
+            x[i] |= (val & 1) << b
+            val >>= 1
+
+    # Gray decode
+    t = x[dims - 1] >> 1
+    for i in range(dims - 1, 0, -1):
+        x[i] ^= x[i - 1]
+    x[0] ^= t
+
+    # Undo excess work (Skilling TransposetoAxes)
+    q = 2
+    limit = 1 << b_width
+    while q != limit:
+        p = q - 1
+        for i in range(dims - 1, -1, -1):
+            if x[i] & q:
+                x[0] ^= p
+            else:
+                t = (x[0] ^ x[i]) & p
+                x[0] ^= t
+                x[i] ^= t
+        q <<= 1
+    return tuple(x)
 
 
 @dataclass
@@ -123,7 +226,10 @@ class LuaDynamicRecord:
 class RPipe:
     """
     Copy-on-modify Tidyverse-style functional pipeline over a compiled `🅱💲🅰-R` hypercube slab.
-    Supports instant O(1) indexed slicing when backed by a compiled slab's `axis_index`.
+    Uses lazy copy-on-write slab views so `BsaRHypercubeCompiler.pipe(slab)` costs `O(1)` without
+    copying untouched rows, followed by `O(1)` average hash-index posting-list lookup and
+    `O(sum(|postings|) + |matches|)` set intersection on `filter_eq` (falling back to linear scan
+    on derived intermediate frames).
     """
 
     def __init__(
@@ -131,8 +237,13 @@ class RPipe:
         rows: Iterable[Dict[str, Any]],
         axis_index: Optional[Dict[str, Dict[str, List[int]]]] = None,
         backing_edges: Optional[List[Dict[str, Any]]] = None,
+        *,
+        _copy_rows: bool = True,
     ) -> None:
-        self._rows: List[Dict[str, Any]] = [copy.deepcopy(r) for r in rows]
+        if _copy_rows:
+            self._rows: List[Dict[str, Any]] = [copy.deepcopy(r) for r in rows]
+        else:
+            self._rows = rows if isinstance(rows, list) else list(rows)
         self._axis_index = axis_index
         self._backing_edges = backing_edges
 
@@ -145,32 +256,51 @@ class RPipe:
 
     def filter_eq(self, **constraints: Any) -> "RPipe":
         """
-        O(1) multi-axis hypercube slice using Pass-1 inverted CSR/CSC indices when available,
-        falling back cleanly to linear scan on derived intermediate frames.
+        Multi-axis hypercube slice using Pass-1 inverted posting indices when available:
+        `O(1)` average per-axis posting-list lookup + `O(sum(|postings|) + |matches|)`
+        intersection without copying unmatched slab rows, falling back cleanly to a linear
+        `O(|rows|)` scan on derived intermediate frames.
         """
         if (
             self._axis_index is not None
             and self._backing_edges is not None
-            and len(self._rows) == len(self._backing_edges)
+            and self._rows is self._backing_edges
             and all(ax in self._axis_index for ax in constraints)
         ):
-            candidate_sets: List[set[int]] = []
-            for ax, val in constraints.items():
-                hits = self._axis_index[ax].get(str(val), [])
-                candidate_sets.append(set(hits))
-            if not candidate_sets:
-                return RPipe(self._rows)
-            intersected = sorted(set.intersection(*candidate_sets))
-            return RPipe(self._backing_edges[i] for i in intersected)
+            if not constraints:
+                return RPipe(
+                    self._backing_edges,
+                    axis_index=self._axis_index,
+                    backing_edges=self._backing_edges,
+                    _copy_rows=False,
+                )
+            # Intersect from smallest posting list first to minimize set work
+            postings = [self._axis_index[ax].get(str(val), []) for ax, val in constraints.items()]
+            postings.sort(key=len)
+            if not postings[0]:
+                return RPipe((), _copy_rows=False)
+            acc_set = set(postings[0])
+            for p_list in postings[1:]:
+                acc_set.intersection_update(p_list)
+                if not acc_set:
+                    return RPipe((), _copy_rows=False)
+            intersected = sorted(acc_set)
+            return RPipe(
+                [self._backing_edges[i] for i in intersected],
+                _copy_rows=False,
+            )
 
         return RPipe(
-            r
-            for r in self._rows
-            if all(str(r.get(ax)) == str(val) for ax, val in constraints.items())
+            [
+                r
+                for r in self._rows
+                if all(str(r.get(ax)) == str(val) for ax, val in constraints.items())
+            ],
+            _copy_rows=False,
         )
 
     def filter(self, predicate: Callable[[Dict[str, Any]], bool]) -> "RPipe":
-        return RPipe(r for r in self._rows if predicate(r))
+        return RPipe([r for r in self._rows if predicate(r)], _copy_rows=False)
 
     def mutate(self, **computed: Callable[[Dict[str, Any]], Any]) -> "RPipe":
         out: List[Dict[str, Any]] = []
@@ -179,7 +309,7 @@ class RPipe:
             for col, fn in computed.items():
                 nr[col] = fn(nr)
             out.append(nr)
-        return RPipe(out)
+        return RPipe(out, _copy_rows=False)
 
     def inner_join(
         self, lookup: Dict[str, Dict[str, Any]], by: str, prefix: str = ""
@@ -192,7 +322,7 @@ class RPipe:
                 for lk, lv in lookup[key].items():
                     nr[f"{prefix}{lk}"] = copy.deepcopy(lv)
                 out.append(nr)
-        return RPipe(out)
+        return RPipe(out, _copy_rows=False)
 
     def eliminate_axis(
         self, axis: str, key_axes: Sequence[str]
@@ -217,7 +347,7 @@ class RPipe:
                 if val not in cur[witness_col]:
                     cur[witness_col].append(val)
                 cur["weight_q88"] = max(int(cur.get("weight_q88", 0)), int(r.get("weight_q88", 0)))
-        return RPipe(grouped.values())
+        return RPipe(list(grouped.values()), _copy_rows=False)
 
     def rollup_slice(
         self, group_axes: Sequence[str], cluster_col: str = "cluster_id"
@@ -234,9 +364,10 @@ class RPipe:
         for gkey in sorted(buckets.keys(), key=lambda x: str(x)):
             items = buckets[gkey]
             best_by_cluster: Dict[str, int] = {}
-            for it in items:
+            for row_idx, it in enumerate(items):
                 if it.get("state", EpistemicCellState.ATTESTED_ONE.value) == EpistemicCellState.ATTESTED_ONE.value:
-                    cid = str(it.get(cluster_col, id(it)))
+                    raw_cid = it.get(cluster_col)
+                    cid = str(raw_cid) if raw_cid is not None else f"__row_{row_idx}"
                     qw = int(it.get("weight_q88", 0))
                     best_by_cluster[cid] = max(best_by_cluster.get(cid, -32768), qw)
             sum_q88 = sum(best_by_cluster.values())
@@ -246,7 +377,7 @@ class RPipe:
             rec["sum_q88"] = sum_q88
             rec["sum_float"] = q88_to_float(sum_q88)
             out.append(rec)
-        return RPipe(out)
+        return RPipe(out, _copy_rows=False)
 
     def select(self, *columns: str) -> List[Dict[str, Any]]:
         return [{col: r.get(col) for col in columns} for r in self._rows]
@@ -356,25 +487,43 @@ class BsaRHypercubeCompiler:
                 sval = str(cell.get(ax, "*"))
                 axis_index[ax].setdefault(sval, []).append(idx)
 
-        # PASS 2: Lyapunov support invariant & RATS SHA-256 cryptographic seal
-        drift = abs(len(pass1_cells) - len(pass0_cells))
+        # PASS 2: Genuine structural invariants (monotonic Hilbert layout, exact inverted-index
+        # partition, and zero Pass-1 -> Pass-2 ordinal/key drift) + RATS SHA-256 seal
+        n_cells = len(pass1_cells)
+        drift = abs(n_cells - len(pass0_cells))
+        for i in range(n_cells - 1):
+            if pass1_cells[i]["hilbert_d"] > pass1_cells[i + 1]["hilbert_d"]:
+                drift += 1
+        for cell in pass1_cells:
+            recomputed_coords = [axis_ordinals[ax][str(cell.get(ax, "*"))] for ax in self.axes]
+            if hilbert_nd_to_d(recomputed_coords) != cell["hilbert_d"]:
+                drift += 1
+        expected_indices = list(range(n_cells))
+        for ax in self.axes:
+            covered: List[int] = []
+            for plist in axis_index[ax].values():
+                if plist != sorted(plist):
+                    drift += 1
+                covered.extend(plist)
+            if len(covered) != n_cells or sorted(covered) != expected_indices:
+                drift += 1
         if drift != 0:
-            raise RuntimeError(f"Bsar Pass-2 Lyapunov support drift detected: {drift}")
+            raise RuntimeError(f"Bsar Pass-2 structural/index drift detected: {drift}")
 
         body = {
             "schema": "bsar.hypercube.v1",
             "name": self.name,
             "axes": list(self.axes),
-            "lyapunov_contractive": True,
+            "pass2_invariants_verified": True,
             "pass_drift": drift,
             "counts": {
                 "records": len(record_catalog),
-                "sparse_cells": len(pass1_cells),
+                "sparse_cells": n_cells,
                 "dense_cartesian_cells_avoided": max(
                     0,
                     (
                         eval_prod([max(1, len(axis_ordinals[ax])) for ax in self.axes])
-                        - len(pass1_cells)
+                        - n_cells
                     ),
                 ),
             },
@@ -396,6 +545,7 @@ class BsaRHypercubeCompiler:
             edges,
             axis_index=slab.get("axis_index"),
             backing_edges=edges,
+            _copy_rows=False,
         )
 
 

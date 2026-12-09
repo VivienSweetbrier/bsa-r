@@ -1,0 +1,23 @@
+name: BSA-R Core & Remediation CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  python-suite:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.10', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Run full zero-dependency BSA-R unit test suite
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+      - name: Verify package version consistency
+        run: |
+          python -c "import bsar, pathlib, re; tom=pathlib.Path('pyproject.toml').read_text(encoding='utf-8'); m=re.search(r'(?m)^version\s*=\s*\"([^\"]+)\"', tom); assert m and m.group(1)==bsar.__version__, (m, bsar.__version__); print('VERSION_SYNC_OK:', bsar.__version__)"

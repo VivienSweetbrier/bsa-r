@@ -4,7 +4,13 @@
 [![Runtime: Zero Dependencies](https://img.shields.io/badge/Dependencies-0%20(Python%20Stdlib%20%2B%20Base%20R)-2dd4bf.svg)](#quick-start)
 [![Algebra: 16D Sedenions & 32D Pathions](https://img.shields.io/badge/Algebra-64B%20Q8.8%20Pathions%20(3%20L1%20Cache%20Lines)-f5b942.svg)](#how-it-works)
 
-**`🅱💲🅰-R: Hypercubic Compiler` (`bsar` v0.2.0)** slashes AI agent token & compute bills by **`7.14x` overall on cold+warm suites (`-85.99%`; `6.5x–6.69x` 4-chore baseline)** and **`791.8x` on corpus/log/guardrail chores (`771.1x` including public `LangChain` / `CrewAI` / `AutoGen` traces, `-99.87%`)** — running on a **2013 commodity CPU (`Intel Core i7-4770 @ 3.40GHz`, `$0` GPU)** using **zero external runtime dependencies** and **`192 bytes` (`3` CPU L1 cache lines = `0.5859%` of a single core's `32 KB` L1D cache)** of deterministic fixed-point hypercomplex algebra.
+**`🅱💲🅰-R: Hypercubic Compiler` (`bsar` v0.5.1)** is a zero-dependency Python + Base R sparse hypercube compiler, exact Cayley–Dickson/group-ring algebra workbench, and typed SNES/65c816 engine foundation (`192 bytes` = `3` CPU L1 cache lines for the core `Q8.8` 32D Pathion kernel).
+
+> **Scope & Epistemic Boundaries (`MZ-BSAR-001` Remediation):**
+> - **Archived v0.2.0 Token Benchmarks:** The archived `v0.2.0` payload-size benchmarks (`7.14x` cold+warm suite; `771.1x` on corpus/log/trace/algebraic-gate chores on `Intel Core i7-4770 @ 3.40GHz`) compare raw full-document context stuffing against truncated structured slices (`max_rows=8`–`25`) and illustrative token-cost assumptions; they measure **payload token reduction**, not an end-to-end LLM task-accuracy equivalence study. Pass `--require-frozen-inputs` to `bsar.chore_bench` to forbid synthetic corpus fallbacks.
+> - **Porch Zero-Divisor Gate (`bsar.cd_q88`):** Verifies deterministic `64-byte Q8.8` algebraic zero-divisor subspace annihilation (`G_porch * v_bloat == 0`); it is an **algebraic projection demonstration**, not a standalone natural-language security classifier.
+> - **Navier–Stokes Research Program (`navier_stokes/`):** Conditional Lean 4 integer/algebraic lemmas and finite outward-rounded interval certificates do **not** establish unconditional general 3-D Navier–Stokes regularity; `Target Lemma S2-CONE-INTEGRABILITY` remains explicitly **OPEN** (see [`navier_stokes/ROUND6_COLLABORATOR_SPEC.md`](./navier_stokes/ROUND6_COLLABORATOR_SPEC.md)).
+> - **Provenance Digests:** `SHA-256` / `RATS` hashes verify byte integrity relative to committed manifests, not external digital signatures or peer-review certification.
 
 ### Live Zero-Login Interactive Demos & Reproducible CSVs (`docs/`)
 0. **🎬 Meta $\times$ Cerebral Valley Live Studio & `02:11` Narrated Demo Video (`https://sweetbrier.si/cv`):**

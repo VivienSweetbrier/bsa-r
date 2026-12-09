@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 CEREBRAL VALLEY REAL-CHORE BENCHMARK & INTERACTIVE HUD (`bsar.chore_bench`)
-Official Title: 🅱💲🅰-R: Hypercubic Compiler (v0.2.0)
+Official Title: 🅱💲🅰-R: Hypercubic Compiler (v0.5.1; preserves historical v0.1/v0.2 benchmark definitions)
 License: GNU AGPLv3
 Attestation: probabilistic_structural
 
@@ -142,20 +142,32 @@ def make_token_counter(prefer_o200k: bool = True) -> Tuple[Callable[[str], int],
 def benchmark_chore1_corpus_slicing(
     count_tokens: Callable[[str], int],
     corpus_path: Path = DEFAULT_TRENT_CORPUS,
+    require_frozen_inputs: bool = False,
 ) -> Dict[str, Any]:
     """
-    Chore 1: 5-query analytical lookup across `rc-en.txt` (1.13 MB, 20,061 lines).
-    Compares naive full-context stuffing vs 🅱💲🅰-R 3-pass Hilbert slab + RPipe O(1) slices.
+    Chore 1: 5-query analytical lookup across `rc-en.txt` (or synthetic fallback unless
+    `require_frozen_inputs=True`).
+    Scope note: compares full-corpus input tokens vs top-8 (`max_rows=8`) structured slice
+    prompt tables; token ratios measure payload size reduction under a fixed truncation cap,
+    not an end-to-end LLM task-accuracy equivalence study.
     """
     if corpus_path.exists():
         raw_text = corpus_path.read_text(encoding="utf-8", errors="replace")
         source_label = f"{corpus_path.name} ({corpus_path.stat().st_size:,} bytes)"
+        is_synthetic = False
     else:
+        if require_frozen_inputs:
+            raise FileNotFoundError(
+                f"--require-frozen-inputs set and corpus file is missing: {corpus_path}"
+            )
         raw_text = "\n".join(
             f"PART {i % 4 + 1} SECTION {i}: Doctrinal witness line {i} regarding grace, sacraments, prayer, and scripture."
             for i in range(5000)
         )
         source_label = "synthetic_fallback_corpus.txt"
+        is_synthetic = True
+    input_bytes = len(raw_text.encode("utf-8"))
+    input_sha256 = hashlib.sha256(raw_text.encode("utf-8")).hexdigest()
 
     lines = raw_text.splitlines()
     single_pass_raw_tokens = count_tokens(raw_text)
@@ -238,6 +250,10 @@ def benchmark_chore1_corpus_slicing(
         "chore_id": "CHORE_1_CORPUS_5Q",
         "title": "1.13 MB Corpus 5-Query Cross-Reference (`rc-en.txt`)",
         "source": source_label,
+        "is_synthetic_fallback": is_synthetic,
+        "input_bytes": input_bytes,
+        "input_sha256": input_sha256,
+        "output_scope": "top_8_rows_per_query_truncated_slice_not_full_document_equivalence",
         "rats_sha256": slab["rats_sha256"],
         "naive_input_tokens": naive_5q_tokens,
         "bsar_input_tokens": bsar_5q_tokens,
@@ -252,15 +268,21 @@ def benchmark_chore1_corpus_slicing(
 def benchmark_chore2_transcript_audit(
     count_tokens: Callable[[str], int],
     transcript_path: Path = DEFAULT_TRANSCRIPT_JSONL,
+    require_frozen_inputs: bool = False,
 ) -> Dict[str, Any]:
     """
     Chore 2: Multi-agent JSONL trajectory observability & `/compact` cost audit
-    on real Antigravity `transcript.jsonl` logs.
+    on Antigravity `transcript.jsonl` logs (fails closed when `require_frozen_inputs=True`).
     """
     if transcript_path.exists():
         raw_jsonl = transcript_path.read_text(encoding="utf-8", errors="replace")
         source_label = f"{transcript_path.name} ({transcript_path.stat().st_size:,} bytes)"
+        is_synthetic = False
     else:
+        if require_frozen_inputs:
+            raise FileNotFoundError(
+                f"--require-frozen-inputs set and transcript file is missing: {transcript_path}"
+            )
         sample_steps = [
             json.dumps(
                 {
@@ -276,6 +298,9 @@ def benchmark_chore2_transcript_audit(
         ]
         raw_jsonl = "\n".join(sample_steps)
         source_label = "synthetic_transcript_fallback.jsonl"
+        is_synthetic = True
+    input_bytes = len(raw_jsonl.encode("utf-8"))
+    input_sha256 = hashlib.sha256(raw_jsonl.encode("utf-8")).hexdigest()
 
     naive_tokens = count_tokens(raw_jsonl)
 
@@ -326,6 +351,9 @@ def benchmark_chore2_transcript_audit(
         "chore_id": "CHORE_2_TRANSCRIPT_AUDIT",
         "title": "Multi-Agent `transcript.jsonl` Telemetry & `/compact` Slice",
         "source": source_label,
+        "is_synthetic_fallback": is_synthetic,
+        "input_bytes": input_bytes,
+        "input_sha256": input_sha256,
         "rats_sha256": slab["rats_sha256"],
         "naive_input_tokens": naive_tokens,
         "bsar_input_tokens": bsar_tokens,
@@ -368,7 +396,8 @@ def benchmark_chore3_porch_zero_divisor_gate() -> Dict[str, Any]:
 
     return {
         "chore_id": "CHORE_3_PORCH_ZD_FIREWALL",
-        "title": "100-Step Pre-API Guardrail / Bloat Filter (`Q8.8` Zero-Divisor Gate)",
+        "title": "100-Step Algebraic Zero-Divisor Projection Microbenchmark (`Q8.8` Porch Gate)",
+        "benchmark_scope": "algebraic_subspace_annihilation_demo_with_illustrative_token_assumption_not_nl_safety_classifier",
         "state_register_bytes": L1_CACHE_LINE_BYTES,
         "s32_lut_bytes": LUT_32D_BYTES,
         "total_kernel_bytes": L1_CACHE_LINE_BYTES + LUT_32D_BYTES,
@@ -378,6 +407,7 @@ def benchmark_chore3_porch_zero_divisor_gate() -> Dict[str, Any]:
         "sedenion_box_kite_pure_bloat_exact_zero": pure_bloat_out.is_exact_zero(),
         "distributive_signal_invariance_64b_exact": exact_signal_invariance,
         "avg_gate_latency_us": round(avg_gate_us, 2),
+        "illustrative_naive_judge_tokens_per_step": 2500,
         "naive_input_tokens": naive_llm_judge_tokens_100_steps,
         "bsar_input_tokens": bsar_porch_tokens_100_steps,
         "tokens_saved": naive_llm_judge_tokens_100_steps,
@@ -1199,15 +1229,17 @@ initHud();
 
 
 def run_all_benchmarks_and_export(
-    out_dir: Path, prefer_o200k: bool = True
+    out_dir: Path,
+    prefer_o200k: bool = True,
+    require_frozen_inputs: bool = False,
 ) -> Dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     count_tokens, tok_meta = pin_tokenizer_metadata(prefer_o200k=prefer_o200k)
     hw_meta = pin_host_hardware()
     zd_microbench = run_asar_q88_zero_divisor_microbench()
 
-    c1 = benchmark_chore1_corpus_slicing(count_tokens)
-    c2 = benchmark_chore2_transcript_audit(count_tokens)
+    c1 = benchmark_chore1_corpus_slicing(count_tokens, require_frozen_inputs=require_frozen_inputs)
+    c2 = benchmark_chore2_transcript_audit(count_tokens, require_frozen_inputs=require_frozen_inputs)
     c3 = benchmark_chore3_porch_zero_divisor_gate()
     c4 = benchmark_chore4_ast_memoization_and_boxkite_escape()
     c5 = benchmark_chore5_public_multiagent_traces(count_tokens)
@@ -1464,6 +1496,23 @@ def run_all_benchmarks_and_export(
 
 
 if __name__ == "__main__":
-    dist_dir = Path(__file__).resolve().parent.parent / "dist"
-    res = run_all_benchmarks_and_export(dist_dir)
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Run BSA-R benchmark suite and export JSON/CSV/HUD.")
+    parser.add_argument(
+        "--out-dir",
+        type=Path,
+        default=Path(__file__).resolve().parent.parent / "dist",
+        help="Output directory for JSON/CSV/HUD exports.",
+    )
+    parser.add_argument(
+        "--require-frozen-inputs",
+        action="store_true",
+        help="Fail closed if external corpus/transcript files are absent instead of generating synthetic fallbacks.",
+    )
+    cli_args = parser.parse_args()
+    res = run_all_benchmarks_and_export(
+        cli_args.out_dir,
+        require_frozen_inputs=cli_args.require_frozen_inputs,
+    )
     print(json.dumps(res["headline_summary"], indent=2, ensure_ascii=False))

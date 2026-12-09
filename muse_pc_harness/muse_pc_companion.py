@@ -17,10 +17,14 @@ Serves on http://127.0.0.1:8788:
 from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import hmac
 import json
 import mimetypes
+import os
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+import secrets
+from typing import Optional
+from urllib.parse import unquote, urlparse
 
 from endo_win32_engine import CAPTURES_DIR, HARNESS_ROOT, EndoWin32Engine
 
@@ -28,9 +32,60 @@ ASSETS_DIR = HARNESS_ROOT / "assets"
 SPEC_FILE = HARNESS_ROOT / "endo_tool_spec.json"
 ENGINE = EndoWin32Engine()
 
+# Per-session cryptographic bearer token (never hard-coded in source; overridable via MUSE_SESSION_TOKEN)
+SESSION_TOKEN: str = os.environ.get("MUSE_SESSION_TOKEN", "").strip() or secrets.token_urlsafe(32)
+MAX_POST_BODY_BYTES = 1_048_576  # 1 MiB safety cap
+ALLOWED_ASSET_SUFFIXES = frozenset({
+    ".html", ".js", ".css", ".json", ".png", ".jpg", ".jpeg", ".svg", ".webp",
+    ".mp4", ".webm", ".m4a", ".mp3", ".wav", ".woff", ".woff2", ".ttf", ".ico", ".txt",
+})
+ALLOWED_CAPTURE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp"})
+
+
+def resolve_contained_file(
+    base_dir: Path,
+    rel_path: str,
+    *,
+    allowed_suffixes: Optional[frozenset[str]] = None,
+) -> Optional[Path]:
+    """
+    Safely resolve `rel_path` strictly inside `base_dir` using `Path.is_relative_to`.
+    Rejects sibling-prefix traversal (e.g. `../assets-secret/private.txt`), null bytes,
+    absolute/drive paths, symlinks escaping `base_dir`, and disallowed extensions.
+    """
+    decoded = unquote(rel_path or "")
+    if not decoded or "\x00" in decoded or decoded.startswith(("/", "\\")):
+        return None
+    base_resolved = base_dir.resolve()
+    candidate = (base_resolved / decoded).resolve()
+    if not candidate.is_relative_to(base_resolved):
+        return None
+    if not candidate.exists() or not candidate.is_file():
+        return None
+    if allowed_suffixes is not None and candidate.suffix.lower() not in allowed_suffixes:
+        return None
+    return candidate
+
+
+def is_loopback_origin(origin: str) -> bool:
+    """Allow only empty/missing Origin (non-browser local calls) or explicit loopback origins."""
+    if not origin:
+        return True
+    parsed = urlparse(origin)
+    return parsed.scheme in ("http", "https") and (parsed.hostname in ("127.0.0.1", "localhost", "::1"))
+
+
+def verify_session_token(provided: str, expected: Optional[str] = None) -> bool:
+    """Constant-time validation of the per-session Muse gateway token."""
+    target = SESSION_TOKEN if expected is None else expected
+    if not provided or not target:
+        return False
+    return hmac.compare_digest(provided.encode("utf-8"), target.encode("utf-8"))
+
 HATCH_BRIDGE_SHIM = r"""
 <script>
 (function() {
+  const SESSION_TOKEN = "__MUSE_SESSION_TOKEN__";
   console.log("[Muse-PC Sweetbrier Shim] Initializing window.__endoBoot & endoHatch bridge...");
   window.__endoBoot = {
     surface: "full-app",
@@ -43,7 +98,7 @@ HATCH_BRIDGE_SHIM = r"""
     layoutViewerKey: "sweetbrier-vivian",
     gatewayUrl: window.location.origin,
     vmName: "sweetbrier-win32-pc",
-    vmAuthToken: "sweetbrier-local-token",
+    vmAuthToken: SESSION_TOKEN,
     calendarEventDetails: true
   };
 
@@ -76,7 +131,7 @@ HATCH_BRIDGE_SHIM = r"""
             layoutViewerKey: "sweetbrier-vivian",
             gatewayUrl: window.location.origin,
             vmName: "sweetbrier-win32-pc",
-            vmAuthToken: "sweetbrier-local-token",
+            vmAuthToken: SESSION_TOKEN,
             nodeId: "sweetbrier-win32-node",
             platform: "macos",
             displayName: "Vivian's Sweetbrier Windows PC",
@@ -93,7 +148,7 @@ HATCH_BRIDGE_SHIM = r"""
         window.endoHatch.provideVmToken(msg.id, {
           ok: true,
           gatewayUrl: window.location.origin,
-          vmAuthToken: "sweetbrier-local-token",
+          vmAuthToken: SESSION_TOKEN,
           noiseNotaryToken: null
         });
       }
@@ -115,7 +170,10 @@ HATCH_BRIDGE_SHIM = r"""
       options?.onResponseMeta?.({ status: 200 });
       const res = await fetch("/api/hatch_rpc", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer " + SESSION_TOKEN
+        },
         body: JSON.stringify({ method, params: params || {} })
       }).then(r => r.json());
 
@@ -515,11 +573,13 @@ DASHBOARD_HTML = r"""<!doctype html>
   <audio id="cue-off" src="/assets/HatchMicOff.m4a"></audio>
 
   <script>
+    const MUSE_SESSION_TOKEN = "__MUSE_SESSION_TOKEN__";
+    const authHeaders = (extra = {}) => ({ "Authorization": "Bearer " + MUSE_SESSION_TOKEN, ...extra });
     let currentVideo = "HatchWave.mp4";
 
     async function refreshState() {
       try {
-        const res = await fetch("/api/state").then(r => r.json());
+        const res = await fetch("/api/state", { headers: authHeaders() }).then(r => r.json());
         const comp = res.companion || {};
         document.getElementById("companion-code").textContent = comp.activity_code || "idle";
         document.getElementById("companion-text").textContent = comp.activity_text || "";
@@ -533,8 +593,8 @@ DASHBOARD_HTML = r"""<!doctype html>
         const chatEl = document.getElementById("chat-messages");
         const msgs = res.messages || [];
         chatEl.innerHTML = msgs.map(m => `
-          <div class="msg ${m.role}">
-            <div class="msg-sender">${m.sender || m.role}</div>
+          <div class="msg ${escapeHtml(m.role || "")}">
+            <div class="msg-sender">${escapeHtml(m.sender || m.role || "")}</div>
             <div>${escapeHtml(m.content || "")}</div>
           </div>
         `).join("");
@@ -565,7 +625,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       document.getElementById("cue-on").play().catch(() => {});
       await fetch("/api/companion", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ activity_code: code, activity_text: text })
       });
       await refreshState();
@@ -580,11 +640,11 @@ DASHBOARD_HTML = r"""<!doctype html>
       document.getElementById("cue-on").play().catch(() => {});
       const res = await fetch("/api/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ user_text: text, sender: "Vivian" })
       }).then(r => r.json());
       if (res.assistant_message?.snap?.image_url) {
-        document.getElementById("som-img").src = res.assistant_message.snap.image_url + "?t=" + Date.now();
+        document.getElementById("som-img").src = res.assistant_message.snap.image_url + "?token=" + encodeURIComponent(MUSE_SESSION_TOKEN) + "&t=" + Date.now();
         document.getElementById("obs-id-badge").textContent = res.assistant_message.snap.observation_id;
         document.getElementById("obs-elements").textContent = (res.assistant_message.snap.elements || []).join("\n");
       }
@@ -593,9 +653,9 @@ DASHBOARD_HTML = r"""<!doctype html>
 
     async function takeScreenSnap() {
       document.getElementById("cue-on").play().catch(() => {});
-      const res = await fetch("/api/snap", { method: "POST" }).then(r => r.json());
+      const res = await fetch("/api/snap", { method: "POST", headers: authHeaders() }).then(r => r.json());
       if (res.ok) {
-        document.getElementById("som-img").src = res.image_url + "?t=" + Date.now();
+        document.getElementById("som-img").src = res.image_url + "?token=" + encodeURIComponent(MUSE_SESSION_TOKEN) + "&t=" + Date.now();
         document.getElementById("obs-id-badge").textContent = res.observation_id;
         document.getElementById("obs-elements").textContent = (res.elements || []).join("\n");
       }
@@ -603,7 +663,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     }
 
     async function observeWindow() {
-      const res = await fetch("/api/observe", { method: "POST" }).then(r => r.json());
+      const res = await fetch("/api/observe", { method: "POST", headers: authHeaders() }).then(r => r.json());
       if (res.ok) {
         document.getElementById("obs-id-badge").textContent = res.observation_id;
         document.getElementById("obs-elements").textContent = (res.elements || []).join("\n");
@@ -613,7 +673,7 @@ DASHBOARD_HTML = r"""<!doctype html>
 
     async function stopSession() {
       document.getElementById("cue-off").play().catch(() => {});
-      await fetch("/api/stop", { method: "POST" });
+      await fetch("/api/stop", { method: "POST", headers: authHeaders() });
       await refreshState();
     }
 
@@ -625,11 +685,15 @@ DASHBOARD_HTML = r"""<!doctype html>
 """
 
 
-def build_patched_hatch_html() -> bytes:
+def build_patched_hatch_html(session_token: Optional[str] = None) -> Optional[bytes]:
     orig_path = ASSETS_DIR / "hatch" / "index.html"
+    if not orig_path.exists() or not orig_path.is_file():
+        return None
+    tok = SESSION_TOKEN if session_token is None else session_token
+    shim = HATCH_BRIDGE_SHIM.replace("__MUSE_SESSION_TOKEN__", tok)
     text = orig_path.read_text(encoding="utf-8", errors="replace")
     # 1. Inject our Sweetbrier bridge shim right after <head>
-    text = text.replace("<head>", "<head>\n" + HATCH_BRIDGE_SHIM, 1)
+    text = text.replace("<head>", "<head>\n" + shim, 1)
     # 2. Patch getOrCreatePrimaryGatewayRuntime to return our local Windows gateway runtime
     target = "function getOrCreatePrimaryGatewayRuntime(e,t){"
     replacement = (
@@ -644,6 +708,8 @@ PATCHED_HATCH_BYTES: bytes | None = None
 
 
 class MuseCompanionHandler(BaseHTTPRequestHandler):
+    session_token: str = SESSION_TOKEN
+
     def log_message(self, format: str, *args: object) -> None:
         return  # Keep console clean
 
@@ -653,6 +719,7 @@ class MuseCompanionHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(raw)
 
@@ -660,8 +727,35 @@ class MuseCompanionHandler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(data)
+
+    def _extract_provided_token(self, query_params: Optional[dict] = None) -> str:
+        auth = self.headers.get("Authorization", "").strip()
+        if auth.lower().startswith("bearer "):
+            return auth[7:].strip()
+        hdr = self.headers.get("X-Muse-Token", "").strip()
+        if hdr:
+            return hdr
+        if query_params and "token" in query_params and query_params["token"]:
+            return str(query_params["token"][0]).strip()
+        return ""
+
+    def _require_auth_and_origin(self, *, allow_query_token: bool = False) -> bool:
+        origin = self.headers.get("Origin", "").strip()
+        if not is_loopback_origin(origin):
+            self._send_json({"ok": False, "error": "forbidden_origin"}, 403)
+            return False
+        query_params = None
+        if allow_query_token:
+            from urllib.parse import parse_qs
+            query_params = parse_qs(urlparse(self.path).query)
+        provided = self._extract_provided_token(query_params)
+        if not verify_session_token(provided, self.session_token):
+            self._send_json({"ok": False, "error": "unauthorized"}, 401)
+            return False
+        return True
 
     def do_GET(self) -> None:
         global PATCHED_HATCH_BYTES
@@ -669,25 +763,39 @@ class MuseCompanionHandler(BaseHTTPRequestHandler):
         path = parsed.path
 
         if path in ("/", "/index.html"):
-            self._send_bytes(DASHBOARD_HTML.encode("utf-8"), "text/html; charset=utf-8")
+            rendered = DASHBOARD_HTML.replace("__MUSE_SESSION_TOKEN__", self.session_token)
+            self._send_bytes(rendered.encode("utf-8"), "text/html; charset=utf-8")
             return
 
         if path == "/hatch":
             if PATCHED_HATCH_BYTES is None:
-                PATCHED_HATCH_BYTES = build_patched_hatch_html()
+                PATCHED_HATCH_BYTES = build_patched_hatch_html(self.session_token)
+            if PATCHED_HATCH_BYTES is None:
+                self._send_json(
+                    {"ok": False, "error": "Optional Hatch UI bundle (assets/hatch/index.html) not present"},
+                    503,
+                )
+                return
             self._send_bytes(PATCHED_HATCH_BYTES, "text/html; charset=utf-8")
             return
 
         if path in ("/markdown", "/markdown-editor.html"):
-            md_path = ASSETS_DIR / "markdown-editor.html"
+            md_path = resolve_contained_file(ASSETS_DIR, "markdown-editor.html", allowed_suffixes=frozenset({".html"}))
+            if md_path is None:
+                self._send_json({"ok": False, "error": "Optional markdown-editor.html asset not present"}, 404)
+                return
             self._send_bytes(md_path.read_bytes(), "text/html; charset=utf-8")
             return
 
         if path == "/api/state":
+            if not self._require_auth_and_origin():
+                return
             self._send_json(ENGINE._load_state())
             return
 
         if path == "/api/spec":
+            if not self._require_auth_and_origin():
+                return
             if SPEC_FILE.exists():
                 self._send_bytes(SPEC_FILE.read_bytes(), "application/json; charset=utf-8")
             else:
@@ -696,30 +804,45 @@ class MuseCompanionHandler(BaseHTTPRequestHandler):
 
         if path.startswith("/assets/"):
             rel = path[len("/assets/") :]
-            target = (ASSETS_DIR / rel).resolve()
-            if target.exists() and target.is_file() and str(target).startswith(str(ASSETS_DIR.resolve())):
+            target = resolve_contained_file(ASSETS_DIR, rel, allowed_suffixes=ALLOWED_ASSET_SUFFIXES)
+            if target is not None:
                 ctype, _ = mimetypes.guess_type(str(target))
                 self._send_bytes(target.read_bytes(), ctype or "application/octet-stream")
                 return
 
         if path.startswith("/captures/"):
+            if not self._require_auth_and_origin(allow_query_token=True):
+                return
             rel = path[len("/captures/") :]
-            target = (CAPTURES_DIR / rel).resolve()
-            if target.exists() and target.is_file() and str(target).startswith(str(CAPTURES_DIR.resolve())):
-                self._send_bytes(target.read_bytes(), "image/png")
+            target = resolve_contained_file(CAPTURES_DIR, rel, allowed_suffixes=ALLOWED_CAPTURE_SUFFIXES)
+            if target is not None:
+                ctype, _ = mimetypes.guess_type(str(target))
+                self._send_bytes(target.read_bytes(), ctype or "image/png")
                 return
 
         self._send_json({"ok": False, "error": f"Not found: {path}"}, 404)
 
     def do_POST(self) -> None:
+        if not self._require_auth_and_origin():
+            return
         parsed = urlparse(self.path)
         path = parsed.path
-        length = int(self.headers.get("Content-Length", "0"))
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            self._send_json({"ok": False, "error": "invalid_content_length"}, 400)
+            return
+        if length < 0 or length > MAX_POST_BODY_BYTES:
+            self._send_json({"ok": False, "error": "payload_too_large"}, 413)
+            return
         body_raw = self.rfile.read(length) if length > 0 else b"{}"
         try:
             body = json.loads(body_raw.decode("utf-8"))
+            if not isinstance(body, dict):
+                body = {}
         except Exception:
-            body = {}
+            self._send_json({"ok": False, "error": "invalid_json"}, 400)
+            return
 
         if path == "/api/companion":
             comp = ENGINE.set_companion_activity(
