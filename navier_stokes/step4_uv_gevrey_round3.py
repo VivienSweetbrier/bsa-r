@@ -56,9 +56,15 @@ for _p in (str(_WORKSPACE_ROOT), str(_OBB_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from obb_primitives import canonical_sha256  # noqa: E402
+try:
+    from obb_primitives import canonical_sha256  # noqa: E402
+except ImportError:
+    from navier_stokes._compat import canonical_sha256  # noqa: E402
 
-from navier_stokes_snipe.interval_kernel import Interval, _down, _up  # noqa: E402
+try:
+    from navier_stokes_snipe.interval_kernel import Interval, _down, _up  # noqa: E402
+except ImportError:
+    from navier_stokes._compat import Interval, _down, _up  # noqa: E402
 
 
 # ==============================================================================

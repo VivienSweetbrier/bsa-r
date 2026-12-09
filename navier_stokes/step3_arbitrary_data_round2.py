@@ -57,24 +57,49 @@ for _p in (str(_WORKSPACE_ROOT), str(_OBB_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from obb_primitives import canonical_sha256  # noqa: E402
+try:
+    from obb_primitives import canonical_sha256  # noqa: E402
+except ImportError:
+    from navier_stokes._compat import canonical_sha256  # noqa: E402
 
-from navier_stokes_snipe.fourier_3d_navier_11d import (  # noqa: E402
-    ComplexInterval,
-    Vec3C,
-    WaveVector3D,
-    evaluate_3d_convective_triads,
-    leray_project_3d,
-    seed_abc_beltrami_3d,
-    seed_taylor_green_3d,
-    vec3_add,
-    vec3_is_zero,
-    vec3_norm,
-    vec3_scale_real,
-    vec3_zero,
-)
-from navier_stokes_snipe.interval_kernel import Interval  # noqa: E402
-from navier_stokes_snipe.solenoidal_chip_and_stress import seed_kida_pelz_3d  # noqa: E402
+try:
+    from navier_stokes_snipe.fourier_3d_navier_11d import (  # noqa: E402
+        ComplexInterval,
+        Vec3C,
+        WaveVector3D,
+        evaluate_3d_convective_triads,
+        leray_project_3d,
+        seed_abc_beltrami_3d,
+        seed_taylor_green_3d,
+        vec3_add,
+        vec3_is_zero,
+        vec3_norm,
+        vec3_scale_real,
+        vec3_zero,
+    )
+except ImportError:
+    from navier_stokes.fourier_3d_navier_11d import (  # noqa: E402
+        ComplexInterval,
+        Vec3C,
+        WaveVector3D,
+        evaluate_3d_convective_triads,
+        leray_project_3d,
+        seed_abc_beltrami_3d,
+        seed_taylor_green_3d,
+        vec3_add,
+        vec3_is_zero,
+        vec3_norm,
+        vec3_scale_real,
+        vec3_zero,
+    )
+try:
+    from navier_stokes_snipe.interval_kernel import Interval  # noqa: E402
+except ImportError:
+    from navier_stokes._compat import Interval  # noqa: E402
+try:
+    from navier_stokes_snipe.solenoidal_chip_and_stress import seed_kida_pelz_3d  # noqa: E402
+except ImportError:
+    from navier_stokes._compat import seed_kida_pelz_3d  # noqa: E402
 
 
 # ==============================================================================

@@ -65,13 +65,25 @@ for _p in (str(_WORKSPACE_ROOT), str(_OBB_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from obb_primitives import canonical_sha256  # noqa: E402
+try:
+    from obb_primitives import canonical_sha256  # noqa: E402
+except ImportError:
+    from navier_stokes._compat import canonical_sha256  # noqa: E402
 
-from navier_stokes_snipe.interval_kernel import Interval  # noqa: E402
-from navier_stokes_snipe.step4_uv_gevrey_round3 import (  # noqa: E402
-    _helical_basis_3d,
-    certify_lattice_agmon_wiener_constant,
-)
+try:
+    from navier_stokes_snipe.interval_kernel import Interval  # noqa: E402
+except ImportError:
+    from navier_stokes._compat import Interval  # noqa: E402
+try:
+    from navier_stokes_snipe.step4_uv_gevrey_round3 import (  # noqa: E402
+        _helical_basis_3d,
+        certify_lattice_agmon_wiener_constant,
+    )
+except ImportError:
+    from navier_stokes.step4_uv_gevrey_round3 import (  # noqa: E402
+        _helical_basis_3d,
+        certify_lattice_agmon_wiener_constant,
+    )
 
 
 # ==============================================================================

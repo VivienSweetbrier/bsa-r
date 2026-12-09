@@ -59,18 +59,34 @@ from bsar.hypercube import (  # noqa: E402
     LuaDynamicRecord,
     canonical_sha256,
 )
-from navier_stokes_snipe.fourier_3d_navier_11d import (  # noqa: E402
-    Vec3C,
-    WaveVector3D,
-    certify_3d_fourier_pde,
-    evaluate_3d_convective_triads,
-    run_fourier_3d_11d_suite,
-    seed_abc_beltrami_3d,
-    seed_taylor_green_3d,
-    vec3_is_zero,
-    vec3_norm,
-)
-from navier_stokes_snipe.solenoidal_chip_and_stress import seed_kida_pelz_3d  # noqa: E402
+try:
+    from navier_stokes_snipe.fourier_3d_navier_11d import (  # noqa: E402
+        Vec3C,
+        WaveVector3D,
+        certify_3d_fourier_pde,
+        evaluate_3d_convective_triads,
+        run_fourier_3d_11d_suite,
+        seed_abc_beltrami_3d,
+        seed_taylor_green_3d,
+        vec3_is_zero,
+        vec3_norm,
+    )
+except ImportError:
+    from navier_stokes.fourier_3d_navier_11d import (  # noqa: E402
+        Vec3C,
+        WaveVector3D,
+        certify_3d_fourier_pde,
+        evaluate_3d_convective_triads,
+        run_fourier_3d_11d_suite,
+        seed_abc_beltrami_3d,
+        seed_taylor_green_3d,
+        vec3_is_zero,
+        vec3_norm,
+    )
+try:
+    from navier_stokes_snipe.solenoidal_chip_and_stress import seed_kida_pelz_3d  # noqa: E402
+except ImportError:
+    from navier_stokes._compat import seed_kida_pelz_3d  # noqa: E402
 
 
 def load_portable_eleven_entry_ledger() -> Tuple[Any, str]:

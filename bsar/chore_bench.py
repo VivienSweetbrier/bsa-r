@@ -53,32 +53,13 @@ BPE_CANARY_STRINGS = (
 DEFAULT_TRENT_CORPUS = Path(
     os.environ.get(
         "BSAR_CORPUS_PATH",
-        str(
-            Path.home()
-            / "Desktop"
-            / "Synoptics"
-            / "research"
-            / "doctrinal-development"
-            / "pilot-v1"
-            / "eucharist"
-            / "sources"
-            / "rc-en.txt"
-        ),
+        str(Path.cwd() / "data" / "rc-en.txt"),
     )
 )
 DEFAULT_TRANSCRIPT_JSONL = Path(
     os.environ.get(
         "BSAR_TRANSCRIPT_PATH",
-        str(
-            Path.home()
-            / ".gemini"
-            / "antigravity"
-            / "brain"
-            / "b70795b9-8d7b-4a1c-bfd8-07c051a9b9a9"
-            / ".system_generated"
-            / "logs"
-            / "transcript.jsonl"
-        ),
+        str(Path.cwd() / "data" / "transcript.jsonl"),
     )
 )
 DEFAULT_PUBLIC_TRACES_DIR = Path(
@@ -162,7 +143,7 @@ def benchmark_chore1_corpus_slicing(
             )
         raw_text = "\n".join(
             f"PART {i % 4 + 1} SECTION {i}: Doctrinal witness line {i} regarding grace, sacraments, prayer, and scripture."
-            for i in range(5000)
+            for i in range(10000)
         )
         source_label = "synthetic_fallback_corpus.txt"
         is_synthetic = True
@@ -639,7 +620,8 @@ def benchmark_chore5_public_multiagent_traces(
             fpath = traces_dir / item["local_file"]
             raw_bytes = fpath.read_bytes()
             actual_sha = hashlib.sha256(raw_bytes).hexdigest()
-            sha_ok = actual_sha == item["sha256"]
+            lf_sha = hashlib.sha256(raw_bytes.replace(b"\r\n", b"\n")).hexdigest()
+            sha_ok = actual_sha == item["sha256"] or lf_sha == item["sha256"]
             verified_files.append(
                 {
                     "local_file": item["local_file"],

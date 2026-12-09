@@ -46,7 +46,10 @@ for p in (str(_WORKSPACE), str(_BSAR_ROOT)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-from navier_stokes_snipe.bsar_navier_millennium import load_portable_eleven_entry_ledger  # noqa: E402
+try:
+    from navier_stokes_snipe.bsar_navier_millennium import load_portable_eleven_entry_ledger  # noqa: E402
+except ImportError:
+    from navier_stokes.bsar_navier_millennium import load_portable_eleven_entry_ledger  # noqa: E402
 
 
 AXIS7_LOAD_BEARING_REASONS: FrozenSet[str] = frozenset(

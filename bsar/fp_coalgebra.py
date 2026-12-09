@@ -31,18 +31,21 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
+import dis
 import hashlib
 import json
 from typing import (
     Any,
     Callable,
     Dict,
+    FrozenSet,
     Generic,
     Hashable,
     Iterable,
     List,
     Optional,
     Sequence,
+    Set,
     Tuple,
     TypeVar,
     Union,
@@ -533,10 +536,126 @@ class FilterStage:
     predicate: Callable[[Dict[str, Any]], bool]
 
 
+_SINGLE_LOAD_FAST_OPS = frozenset(
+    {"LOAD_FAST", "LOAD_FAST_CHECK", "LOAD_FAST_BORROW", "LOAD_FAST_AND_CLEAR"}
+)
+
+
+def _is_subscr_op(inst: dis.Instruction) -> bool:
+    return inst.opname == "BINARY_SUBSCR" or (
+        inst.opname == "BINARY_OP" and inst.argrepr == "[]"
+    )
+
+
+def _infer_row_read_columns(fn: Callable[[Dict[str, Any]], Any]) -> Optional[FrozenSet[str]]:
+    """
+    Conservatively infer the exact set of literal string keys read from the row parameter
+    of a `MutateStage` column function via bytecode analysis (Python 3.10-3.14).
+
+    Returns:
+      - `frozenset[str]` when every use of the row parameter is provably a literal key lookup
+        (`row["k"]`, `row.get("k", ...)`, or `"k" in row`).
+      - `None` (unknown / may read any column) if the row escapes to another call, uses a
+        dynamic key expression, calls `.keys()`/`.values()`/`.items()`, closes over the row,
+        or is not a plain Python function. `AlgebraicPipeline.optimize()` conservatively refuses
+        to fuse whenever `reads` is `None`.
+    """
+    code = getattr(fn, "__code__", None)
+    if code is None or code.co_argcount < 1:
+        return None
+    param_name = code.co_varnames[0]
+    # If a nested closure captures the row parameter, treat reads as unknown.
+    if param_name in code.co_cellvars:
+        return None
+
+    try:
+        insns = list(dis.get_instructions(code))
+    except Exception:
+        return None
+
+    reads: Set[str] = set()
+    n = len(insns)
+    i = 0
+    while i < n:
+        ins = insns[i]
+        op = ins.opname
+        argval = ins.argval
+
+        # Combined multi-load opcodes (Python 3.13+ LOAD_FAST_LOAD_FAST, etc.)
+        if op.startswith("LOAD_FAST") and op not in _SINGLE_LOAD_FAST_OPS:
+            if isinstance(argval, tuple) and param_name in argval:
+                return None
+            i += 1
+            continue
+
+        # Pattern C: `"k" in row` -> LOAD_CONST <str>, LOAD_FAST* <row>, CONTAINS_OP
+        if (
+            op == "LOAD_CONST"
+            and isinstance(argval, str)
+            and i + 2 < n
+            and insns[i + 1].opname in _SINGLE_LOAD_FAST_OPS
+            and insns[i + 1].argval == param_name
+            and insns[i + 2].opname == "CONTAINS_OP"
+        ):
+            reads.add(argval)
+            i += 3
+            continue
+
+        if op in _SINGLE_LOAD_FAST_OPS and argval == param_name:
+            # Pattern A: `row["k"]`
+            if (
+                i + 2 < n
+                and insns[i + 1].opname == "LOAD_CONST"
+                and isinstance(insns[i + 1].argval, str)
+                and _is_subscr_op(insns[i + 2])
+            ):
+                reads.add(insns[i + 1].argval)
+                i += 3
+                continue
+
+            # Pattern B: `row.get("k", ...)`
+            if (
+                i + 2 < n
+                and insns[i + 1].opname in ("LOAD_ATTR", "LOAD_METHOD")
+                and insns[i + 1].argval == "get"
+                and insns[i + 2].opname == "LOAD_CONST"
+                and isinstance(insns[i + 2].argval, str)
+            ):
+                reads.add(insns[i + 2].argval)
+                i += 3
+                continue
+
+            # Any other use of `row` (e.g. `row[var]`, `f(row)`, `row.values()`) is opaque.
+            return None
+
+        # Any mutation / store / delete of the parameter binding invalidates simple tracking.
+        if (op.startswith("STORE_FAST") or op.startswith("DELETE_FAST")) and (
+            argval == param_name or (isinstance(argval, tuple) and param_name in argval)
+        ):
+            return None
+
+        i += 1
+
+    return frozenset(reads)
+
+
+def _infer_mutate_stage_reads(stage: "MutateStage") -> Optional[FrozenSet[str]]:
+    if stage.reads is not None:
+        return frozenset(stage.reads)
+    combined: Set[str] = set()
+    for fn in stage.columns.values():
+        fn_reads = _infer_row_read_columns(fn)
+        if fn_reads is None:
+            return None
+        combined.update(fn_reads)
+    return frozenset(combined)
+
+
 @dataclass(frozen=True)
 class MutateStage:
     name: str
     columns: Dict[str, Callable[[Dict[str, Any]], Any]]
+    reads: Optional[FrozenSet[str]] = None
 
 
 @dataclass(frozen=True)
@@ -593,16 +712,32 @@ class AlgebraicPipeline:
                 )
                 continue
 
-            # Rule 3: Disjoint Mutate(c1) >> Mutate(c2)  ===>  Mutate(c1 U c2)
+            # Rule 3: Independent Mutate(c1) >> Mutate(c2)  ===>  Mutate(c1 U c2)
             if isinstance(st, MutateStage) and fused and isinstance(fused[-1], MutateStage):
                 prev_m = fused[-1]
-                # Safe to fuse into one row allocation if `st` does not read columns newly created in `prev_m`
-                if set(prev_m.columns.keys()).isdisjoint(set(st.columns.keys())):
+                prev_writes = set(prev_m.columns.keys())
+                st_writes = set(st.columns.keys())
+                st_reads = _infer_mutate_stage_reads(st)
+                # Soundness guard: fuse ONLY when written columns are disjoint (no WAW) AND
+                # `st`'s read columns are statically known and disjoint from `prev_m`'s writes (no RAW).
+                if (
+                    prev_writes.isdisjoint(st_writes)
+                    and st_reads is not None
+                    and prev_writes.isdisjoint(st_reads)
+                ):
                     fused.pop()
                     merged = dict(prev_m.columns)
                     merged.update(st.columns)
+                    prev_reads = _infer_mutate_stage_reads(prev_m)
+                    merged_reads = (
+                        prev_reads | st_reads if prev_reads is not None else None
+                    )
                     fused.append(
-                        MutateStage(name=f"{prev_m.name} + {st.name}", columns=merged)
+                        MutateStage(
+                            name=f"{prev_m.name} + {st.name}",
+                            columns=merged,
+                            reads=merged_reads,
+                        )
                     )
                     continue
 
